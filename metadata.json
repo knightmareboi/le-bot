@@ -1,0 +1,6 @@
+{
+  "name": "PixelFlow Workbench",
+  "description": "Ferramenta web multipropósito para automação baseada em pixels em canvas local, gerenciamento de até 5 slots, rotação por turnos e lógica de reconexão.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
