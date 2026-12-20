@@ -28,11 +28,12 @@ Os executáveis serão gerados na pasta `release/`.
 ### Android (`.apk`)
 Requer **JDK 21** e **Android SDK / Android Studio** instalados:
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run build
-npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+npm install --save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
 npx cap add android
 npx cap sync android
-cd android && ./gradlew assembleDebug
+chmod +x android/gradlew
+cd android && ./gradlew assembleDebug --no-daemon
 ```
 O APK será gerado em `android/app/build/outputs/apk/debug/app-debug.apk`.

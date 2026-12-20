@@ -2,7 +2,6 @@
   "appId": "com.pixelflow.workbench",
   "appName": "PixelFlow Workbench",
   "webDir": "dist",
-  "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https"
   }

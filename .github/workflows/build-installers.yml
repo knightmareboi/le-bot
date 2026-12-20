@@ -35,7 +35,7 @@ jobs:
         run: npx electron-builder --config electron-builder.json --win --publish never
 
       - name: Upload Windows .exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PixelFlow-Workbench-Windows-EXE
           path: release/*.exe
@@ -60,17 +60,14 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
 
       - name: Build web bundle
         run: npm run build
 
-      - name: Install Capacitor CLI & Android platform
-        run: npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+      - name: Install Capacitor & Android platform
+        run: npm install --save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
 
       - name: Generate and sync Android project
         run: |
@@ -78,13 +75,17 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          chmod +x android/gradlew
+          if [ -n "${ANDROID_HOME:-}" ]; then
+            echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+          fi
 
       - name: Build debug APK with Gradle
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload Android .apk artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PixelFlow-Workbench-Android-APK
           path: android/app/build/outputs/apk/debug/*.apk
