@@ -1,6 +1,7 @@
 {
   "appId": "com.pixelflow.workbench",
   "productName": "PixelFlow Workbench",
+  "npmRebuild": false,
   "directories": {
     "output": "release"
   },
@@ -10,9 +11,12 @@
     "package.json"
   ],
   "extraMetadata": {
-    "main": "electron/main.cjs"
+    "main": "electron/main.cjs",
+    "description": "PixelFlow Workbench desktop application",
+    "author": "PixelFlow"
   },
   "win": {
+    "signAndEditExecutable": false,
     "target": [
       {
         "target": "nsis",
@@ -22,11 +26,14 @@
         "target": "portable",
         "arch": ["x64"]
       }
-    ],
-    "artifactName": "PixelFlow-Workbench-${version}-${target}.${ext}"
+    ]
   },
   "nsis": {
     "oneClick": false,
-    "allowToChangeInstallationDirectory": true
+    "allowToChangeInstallationDirectory": true,
+    "artifactName": "PixelFlow-Workbench-${version}-Setup-${arch}.${ext}"
+  },
+  "portable": {
+    "artifactName": "PixelFlow-Workbench-${version}-Portable-${arch}.${ext}"
   }
 }

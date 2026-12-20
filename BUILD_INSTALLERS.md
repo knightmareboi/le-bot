@@ -18,10 +18,10 @@ Os arquivos de empacotamento já estão prontos no projeto:
 
 ### Windows (`.exe`)
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run build
-npm install --no-save electron electron-builder
-npx electron-builder --config electron-builder.json --win
+npm install --save-dev --legacy-peer-deps electron electron-builder
+npx electron-builder --config electron-builder.json --win --publish never
 ```
 Os executáveis serão gerados na pasta `release/`.
 
