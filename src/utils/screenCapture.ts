@@ -78,8 +78,9 @@ export async function requestDesktopDisplayStream(): Promise<MediaStream> {
       audio: false,
     });
   } catch (err) {
-    // Retry with minimal constraints only when the constraint itself fails
-    if (err instanceof OverconstrainedError || err instanceof TypeError) {
+    const errName = err instanceof DOMException ? err.name : err instanceof Error ? err.name : '';
+    // Retry with minimal constraints when optional cursor constraint fails in Electron/Chromium
+    if (errName === 'OverconstrainedError' || errName === 'TypeError' || errName === 'NotSupportedError') {
       return await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: false,
@@ -94,13 +95,14 @@ export function formatCaptureError(err: unknown): string {
     return 'A captura direta requer a ponte nativa do app compilado (.exe via Tauri/Electron ou .apk via Capacitor) usando window.desktopBridge.captureScreenRegion.';
   }
   const name = err instanceof DOMException ? err.name : err instanceof Error ? err.name : '';
+  const detail = err instanceof Error && err.message ? ` (${name || 'Erro'}: ${err.message})` : '';
   if (name === 'NotAllowedError') {
-    return 'Permissão de captura cancelada ou indisponível neste ambiente de preview. No app nativo (.exe / .apk), a captura ocorre diretamente via window.desktopBridge.captureScreenRegion.';
+    return 'Permissão de captura cancelada ou indisponível neste ambiente. Selecione uma tela ou janela ao abrir o seletor.';
   }
   if (name === 'SecurityError' || name === 'AbortError') {
-    return 'A captura de tela foi interrompida ou bloqueada neste ambiente de preview. Tente novamente ou use a ponte nativa do app compilado.';
+    return 'A captura de tela foi interrompida ou bloqueada. Tente novamente.';
   }
-  return 'Não foi possível iniciar a captura em tempo real neste dispositivo.';
+  return `Não foi possível iniciar a captura em tempo real neste dispositivo.${detail}`;
 }
 
 export function stopMediaStream(stream: MediaStream | null): void {

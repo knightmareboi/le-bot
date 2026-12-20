@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session } = require('electron');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -402,7 +402,187 @@ ipcMain.handle('bridge:storage-write', async (_evt, key, value) => {
   }
 });
 
+ipcMain.handle('bridge:capture-native-frame', async (_evt, region) => {
+  try {
+    const primary = screen.getPrimaryDisplay();
+    const scale = primary.scaleFactor || 1;
+    const thumbW = Math.max(1, Math.round(primary.size.width * scale));
+    const thumbH = Math.max(1, Math.round(primary.size.height * scale));
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: thumbW, height: thumbH },
+      fetchWindowIcons: false,
+    });
+    const src = sources[0];
+    if (!src || !src.thumbnail || src.thumbnail.isEmpty()) return null;
+    if (!region || typeof region !== 'object') {
+      return src.thumbnail.toDataURL();
+    }
+    const imgSize = src.thumbnail.getSize();
+    const refW = Number(region.canvasWidth) || imgSize.width;
+    const refH = Number(region.canvasHeight) || imgSize.height;
+    const sx = imgSize.width / refW;
+    const sy = imgSize.height / refH;
+    const x = Math.max(0, Math.min(imgSize.width - 1, Math.round((Number(region.x) || 0) * sx)));
+    const y = Math.max(0, Math.min(imgSize.height - 1, Math.round((Number(region.y) || 0) * sy)));
+    const width = Math.max(1, Math.min(imgSize.width - x, Math.round((Number(region.width) || imgSize.width) * sx)));
+    const height = Math.max(1, Math.min(imgSize.height - y, Math.round((Number(region.height) || imgSize.height) * sy)));
+    return src.thumbnail.crop({ x, y, width, height }).toDataURL();
+  } catch {
+    return null;
+  }
+});
+
+function escapeHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function pickDesktopSource(sources) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (choice) => {
+      if (settled) return;
+      settled = true;
+      resolve(choice);
+      if (picker && !picker.isDestroyed()) {
+        picker.close();
+      }
+    };
+
+    const picker = new BrowserWindow({
+      width: 780,
+      height: 540,
+      minWidth: 520,
+      minHeight: 380,
+      parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+      modal: Boolean(mainWindow && !mainWindow.isDestroyed()),
+      title: 'Selecionar Tela ou Janela para Captura',
+      autoHideMenuBar: true,
+      backgroundColor: '#f8fafc',
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+
+    const cardsHtml = sources
+      .map((src, idx) => {
+        const isScreen = String(src.id || '').startsWith('screen:');
+        const badge = isScreen ? 'TELA' : 'JANELA';
+        const thumb = src.thumbnail && !src.thumbnail.isEmpty() ? src.thumbnail.toDataURL() : '';
+        return `<a href="pixelflow-pick://select/${idx}" class="card">
+          <div class="thumb">${
+            thumb ? `<img src="${thumb}" alt="" />` : '<span>Sem prévia</span>'
+          }</div>
+          <div class="meta">
+            <span class="badge ${isScreen ? 'screen' : 'win'}">${badge}</span>
+            <span class="name">${escapeHtml(src.name)}</span>
+          </div>
+        </a>`;
+      })
+      .join('');
+
+    const html = `<!doctype html><html><head><meta charset="utf-8" /><style>
+      *{box-sizing:border-box}
+      body{margin:0;padding:18px;font-family:'Segoe UI',system-ui,sans-serif;background:#f8fafc;color:#0f172a}
+      header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+      h1{margin:0;font-size:15px;font-weight:700}
+      p{margin:2px 0 0;font-size:12px;color:#475569}
+      .cancel{text-decoration:none;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600}
+      .cancel:hover{background:#f1f5f9}
+      .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:12px}
+      .card{display:flex;flex-direction:column;text-decoration:none;color:inherit;background:#fff;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;transition:border-color .15s,box-shadow .15s}
+      .card:hover{border-color:#0f766e;box-shadow:0 0 0 2px rgba(15,118,110,.2)}
+      .thumb{height:126px;background:#0f172a;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;overflow:hidden}
+      .thumb img{width:100%;height:100%;object-fit:contain}
+      .meta{display:flex;align-items:center;gap:6px;padding:8px 10px}
+      .badge{font-size:9px;font-weight:700;padding:2px 5px;border-radius:4px;flex-shrink:0}
+      .badge.screen{background:#ccfbf1;color:#115e59}
+      .badge.win{background:#e0e7ff;color:#3730a3}
+      .name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    </style></head><body>
+      <header>
+        <div>
+          <h1>Selecionar fonte de captura ao vivo</h1>
+          <p>Clique na tela ou na janela do aplicativo/jogo que deseja capturar.</p>
+        </div>
+        <a href="pixelflow-pick://cancel" class="cancel">Cancelar</a>
+      </header>
+      <div class="grid">${cardsHtml}</div>
+    </body></html>`;
+
+    picker.webContents.on('will-navigate', (event, url) => {
+      if (url.startsWith('pixelflow-pick://')) {
+        event.preventDefault();
+        const m = url.match(/^pixelflow-pick:\/\/select\/(\d+)$/);
+        if (m) {
+          const idx = Number(m[1]);
+          finish(sources[idx] || null);
+        } else {
+          finish(null);
+        }
+      }
+    });
+
+    picker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    picker.on('closed', () => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    });
+
+    picker.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  });
+}
+
+function setupDisplayCapture() {
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+    return permission === 'media' || permission === 'display-capture';
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    if (permission === 'media' || permission === 'display-capture') {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
+  if (typeof session.defaultSession.setDisplayMediaRequestHandler === 'function') {
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({
+          types: ['screen', 'window'],
+          thumbnailSize: { width: 320, height: 180 },
+          fetchWindowIcons: false,
+        });
+        if (!sources || sources.length === 0) {
+          callback({});
+          return;
+        }
+        if (sources.length === 1) {
+          callback({ video: sources[0] });
+          return;
+        }
+        const selected = await pickDesktopSource(sources);
+        if (selected) {
+          callback({ video: selected });
+        } else {
+          callback({});
+        }
+      } catch {
+        callback({});
+      }
+    });
+  }
+}
+
 app.whenReady().then(() => {
+  setupDisplayCapture();
   createMainWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

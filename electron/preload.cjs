@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   },
   showNativeHud: (text, durationMs) =>
     ipcRenderer.invoke('bridge:show-hud', text, durationMs),
+  captureNativeFrame: (region) =>
+    ipcRenderer.invoke('bridge:capture-native-frame', region),
   storageRead: (key) => ipcRenderer.invoke('bridge:storage-read', key),
   storageWrite: (key, value) => ipcRenderer.invoke('bridge:storage-write', key, value),
 });
