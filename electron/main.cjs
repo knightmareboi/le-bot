@@ -103,43 +103,191 @@ function showHudMessage(text, durationMs = 5000) {
   }, Math.max(500, Math.min(30000, Number(durationMs) || 5000)));
 }
 
-function listRunningProcesses() {
+function parseCsvLine(line) {
+  const fields = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      fields.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  fields.push(cur);
+  return fields;
+}
+
+function parseTasklistMemoryMb(raw) {
+  if (!raw) return undefined;
+  const digits = String(raw).replace(/[^\d]/g, '');
+  if (!digits) return undefined;
+  const kb = Number(digits);
+  if (!Number.isFinite(kb) || kb <= 0) return undefined;
+  return Math.round((kb / 1024) * 10) / 10;
+}
+
+function cleanWindowTitle(raw) {
+  if (!raw) return '';
+  const t = String(raw).trim();
+  if (
+    !t ||
+    /^n\/a$/i.test(t) ||
+    /^n\/d$/i.test(t) ||
+    /^olemainthreadwndname$/i.test(t) ||
+    /^msctfime ui$/i.test(t) ||
+    /^default ime$/i.test(t)
+  ) {
+    return '';
+  }
+  return t;
+}
+
+function runExecBuffer(cmd, args, timeoutMs) {
   return new Promise((resolve) => {
-    if (process.platform === 'win32') {
-      const psScript =
-        "Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object Id, ProcessName, MainWindowTitle, @{N='MemMb';E={[math]::Round($_.WorkingSet64/1MB,1)}} | ConvertTo-Json -Compress";
-      execFile(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', psScript],
-        { windowsHide: true, timeout: 6000 },
-        (err, stdout) => {
-          if (err || !stdout.trim()) return resolve([]);
-          try {
-            const parsed = JSON.parse(stdout.trim());
-            const rows = Array.isArray(parsed) ? parsed : [parsed];
-            resolve(
-              rows.map((r) => ({
-                pid: Number(r.Id) || 0,
-                executable: `${String(r.ProcessName || 'app')}.exe`,
-                windowTitle: String(r.MainWindowTitle || ''),
-                memoryMb: typeof r.MemMb === 'number' ? r.MemMb : undefined,
-              }))
-            );
-          } catch {
-            resolve([]);
-          }
+    execFile(
+      cmd,
+      args,
+      {
+        windowsHide: true,
+        timeout: timeoutMs,
+        maxBuffer: 12 * 1024 * 1024,
+        encoding: 'buffer',
+      },
+      (err, stdout) => {
+        if (err || !stdout || stdout.length === 0) {
+          resolve('');
+          return;
         }
-      );
-      return;
+        // Strip UTF-8 BOM if present, decode UTF-8 safely (fallback latin1 for Windows-1252)
+        const strUtf8 = stdout.toString('utf8').replace(/^\uFEFF/, '');
+        if (strUtf8.includes('\uFFFD')) {
+          resolve(stdout.toString('latin1'));
+        } else {
+          resolve(strUtf8);
+        }
+      }
+    );
+  });
+}
+
+function parseTasklistCsv(output, hasVerboseColumns) {
+  const byPid = new Map();
+  const lines = String(output || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || !line.startsWith('"')) continue;
+    const cols = parseCsvLine(line);
+    if (cols.length < 5) continue;
+    const executable = String(cols[0] || '').trim();
+    const pid = Number(String(cols[1] || '').replace(/[^\d]/g, ''));
+    if (!executable || !Number.isInteger(pid) || pid <= 0) continue;
+    if (/^system idle process$/i.test(executable)) continue;
+    const memoryMb = parseTasklistMemoryMb(cols[4]);
+    const windowTitle = hasVerboseColumns && cols.length >= 9 ? cleanWindowTitle(cols[8]) : '';
+    if (!byPid.has(pid)) {
+      byPid.set(pid, {
+        pid,
+        executable,
+        windowTitle,
+        memoryMb,
+      });
+    }
+  }
+  return Array.from(byPid.values());
+}
+
+function sortProcessesForPicker(list) {
+  return [...list].sort((a, b) => {
+    const aHasWin = a.windowTitle ? 1 : 0;
+    const bHasWin = b.windowTitle ? 1 : 0;
+    if (aHasWin !== bHasWin) return bHasWin - aHasWin;
+    const memDiff = (b.memoryMb || 0) - (a.memoryMb || 0);
+    if (memDiff !== 0) return memDiff;
+    return a.executable.localeCompare(b.executable);
+  });
+}
+
+function getSystem32Binary(relativeParts, fallbackName) {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const candidate = path.join(sysRoot, 'System32', ...relativeParts);
+  return fs.existsSync(candidate) ? candidate : fallbackName;
+}
+
+async function listRunningProcesses() {
+  if (process.platform === 'win32') {
+    const tasklistBin = getSystem32Binary(['tasklist.exe'], 'tasklist.exe');
+    const powershellBin = getSystem32Binary(
+      ['WindowsPowerShell', 'v1.0', 'powershell.exe'],
+      'powershell.exe'
+    );
+
+    // Stage 1: tasklist /V /FO CSV /NH (fast, includes Window Title + Memory + PID)
+    const verboseOut = await runExecBuffer(tasklistBin, ['/V', '/FO', 'CSV', '/NH'], 15000);
+    let list = parseTasklistCsv(verboseOut, true);
+    if (list.length > 0) {
+      return sortProcessesForPicker(list);
     }
 
-    execFile('ps', ['-e', '-o', 'pid=,comm='], { timeout: 4000 }, (err, stdout) => {
+    // Stage 2: tasklist /FO CSV /NH (ultra fast, never hangs on hung windows)
+    const basicOut = await runExecBuffer(tasklistBin, ['/FO', 'CSV', '/NH'], 10000);
+    list = parseTasklistCsv(basicOut, false);
+    if (list.length > 0) {
+      return sortProcessesForPicker(list);
+    }
+
+    // Stage 3: PowerShell Get-Process fallback (all processes, UTF-8)
+    const psScript =
+      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-Process | Select-Object Id, ProcessName, MainWindowTitle, @{N='MemMb';E={[math]::Round($_.WorkingSet64/1MB,1)}} | ConvertTo-Json -Compress";
+    const psOut = await runExecBuffer(
+      powershellBin,
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      15000
+    );
+    if (psOut.trim()) {
+      try {
+        const parsed = JSON.parse(psOut.trim());
+        const rows = Array.isArray(parsed) ? parsed : [parsed];
+        const normalized = rows
+          .map((r) => ({
+            pid: Number(r.Id) || 0,
+            executable: `${String(r.ProcessName || 'app')}.exe`,
+            windowTitle: cleanWindowTitle(r.MainWindowTitle),
+            memoryMb: typeof r.MemMb === 'number' ? r.MemMb : undefined,
+          }))
+          .filter((r) => r.pid > 0);
+        if (normalized.length > 0) {
+          return sortProcessesForPicker(normalized);
+        }
+      } catch {
+        // ignore JSON parse failure
+      }
+    }
+
+    return [];
+  }
+
+  return new Promise((resolve) => {
+    execFile('ps', ['-e', '-o', 'pid=,comm='], { timeout: 5000 }, (err, stdout) => {
       if (err || !stdout) return resolve([]);
       const rows = stdout
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
-        .slice(0, 60)
+        .slice(0, 120)
         .map((line) => {
           const match = line.match(/^(\d+)\s+(.*)$/);
           if (!match) return null;
@@ -160,6 +308,11 @@ function focusProcess(pid) {
   if (!Number.isInteger(safePid) || safePid <= 0) return Promise.resolve(false);
   if (process.platform !== 'win32') return Promise.resolve(false);
 
+  const powershellBin = getSystem32Binary(
+    ['WindowsPowerShell', 'v1.0', 'powershell.exe'],
+    'powershell.exe'
+  );
+
   return new Promise((resolve) => {
     const psScript = `Add-Type @"
 using System;
@@ -176,9 +329,9 @@ if ($p -and $p.MainWindowHandle -ne 0) {
   'ok'
 }`;
     execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', psScript],
-      { windowsHide: true, timeout: 4000 },
+      powershellBin,
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      { windowsHide: true, timeout: 8000 },
       (err, stdout) => resolve(!err && stdout.includes('ok'))
     );
   });

@@ -36,6 +36,7 @@ export const SelectClientModal: React.FC<SelectClientModalProps> = ({
   const [processError, setProcessError] = useState<string | null>(null);
   const [systemProcesses, setSystemProcesses] = useState<RunningProcess[] | null>(null);
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
+  const [onlyWithWindow, setOnlyWithWindow] = useState(false);
 
   // Explicit sandbox mode only when running inside a browser without window.desktopBridge
   const [showSandbox, setShowSandbox] = useState(false);
@@ -88,14 +89,16 @@ export const SelectClientModal: React.FC<SelectClientModalProps> = ({
   const filteredProcesses = useMemo(() => {
     if (!systemProcesses) return [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return systemProcesses;
-    return systemProcesses.filter(
-      (p) =>
+    return systemProcesses.filter((p) => {
+      if (onlyWithWindow && !p.windowTitle) return false;
+      if (!q) return true;
+      return (
         p.executable.toLowerCase().includes(q) ||
         p.windowTitle.toLowerCase().includes(q) ||
         String(p.pid).includes(q)
-    );
-  }, [systemProcesses, searchQuery]);
+      );
+    });
+  }, [systemProcesses, searchQuery, onlyWithWindow]);
 
   if (!isOpen || !slot) return null;
 
@@ -208,6 +211,15 @@ export const SelectClientModal: React.FC<SelectClientModalProps> = ({
                       className="h-8 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
                     />
                   </div>
+                  <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={onlyWithWindow}
+                      onChange={(e) => setOnlyWithWindow(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-teal-700"
+                    />
+                    Com janela
+                  </label>
                   <button
                     type="button"
                     onClick={() => void loadProcesses()}
@@ -228,7 +240,9 @@ export const SelectClientModal: React.FC<SelectClientModalProps> = ({
                     <div className="px-4 py-8 text-center text-xs text-slate-500">
                       {loadingProcesses
                         ? 'Consultando processos em execução…'
-                        : 'Nenhum executável encontrado para este filtro.'}
+                        : searchQuery.trim() || onlyWithWindow
+                        ? 'Nenhum executável encontrado para este filtro.'
+                        : 'Nenhum processo retornado pelo sistema operacional. Clique em Atualizar para tentar novamente.'}
                     </div>
                   ) : (
                     filteredProcesses.map((proc) => {
